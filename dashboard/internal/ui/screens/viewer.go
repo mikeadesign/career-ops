@@ -49,6 +49,10 @@ type ViewerModel struct {
 	// flash is a one-shot notice rendered in place of the footer, cleared on
 	// the next key press (same contract as the pipeline screen's flash).
 	flash string
+	// Fork patch (clipboard copy, see viewer_copy.go): the raw report text and
+	// the embedded "## Deep Research Prompt" body, if any.
+	rawReport  string
+	deepPrompt string
 }
 
 // NewViewerModel creates a new file viewer for the given path.
@@ -76,6 +80,8 @@ func NewViewerModel(t theme.Theme, careerOpsPath, path, title string, width, hei
 		careerOpsPath:   careerOpsPath,
 		coverLetterPath: parseCoverLetterPath(lines, careerOpsPath),
 		jobURL:          resolveJobURL(app, lines),
+		rawReport:       string(content),
+		deepPrompt:      extractDeepPrompt(string(content)),
 	}
 	m.rebuildRender()
 	return m

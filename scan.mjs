@@ -4575,19 +4575,20 @@ function guardStatusFor(code) {
 const KNOWN_FLAGS = [
   '--dry-run', '--verify', '--headed-fallback', '--throttle', '--rediscover-404',
   '--include-blacklisted', '--company', '--posted-after', '--posted-before',
-  '--since', '--quiet', '--json', '--help', '-h',
+  '--since', '--quiet', '--json', '--help', '-h', '--login',
 ];
 
 // Flags whose space-separated value is the NEXT argv token (the `--flag=value`
 // form is self-contained and never needs this). --throttle is deliberately
 // excluded: only its bare and `--throttle=<ms>` forms are read below, so a
 // following token is never its value.
-const VALUE_FLAGS = ['--company', '--posted-after', '--posted-before', '--since'];
+const VALUE_FLAGS = ['--company', '--posted-after', '--posted-before', '--since', '--login'];
 
 const USAGE = `Usage:
   node scan.mjs                              # scan all enabled companies
   node scan.mjs --dry-run                    # preview without writing files
   node scan.mjs --company Cohere             # scan a single company
+  node scan.mjs --login linkedin             # log in to an auth-gated provider and exit (no scan)
   node scan.mjs --verify                     # API-first liveness check; use Playwright when inconclusive
   node scan.mjs --verify --headed-fallback   # retry anti-bot-blocked URLs in a headed browser (needs a display)
   node scan.mjs --verify --throttle          # jittered ~5-10s gap between browser checks
@@ -4703,6 +4704,24 @@ async function main() {
   if (providers.size === 0) {
     console.error('Error: no providers loaded from providers/');
     process.exit(1);
+  }
+
+  // --login <provider>: run that provider's interactive login and exit without
+  // scanning. Lets you warm an auth-gated session (e.g. linkedin) before an
+  // unattended run. (Fork patch: upstream dropped this.)
+  const loginIdx = args.indexOf('--login');
+  if (loginIdx !== -1) {
+    const loginId = args[loginIdx + 1];
+    const loginProvider = loginId ? providers.get(loginId) : null;
+    if (!loginProvider || typeof loginProvider.login !== 'function') {
+      const available = [...providers.values()].filter((p) => typeof p.login === 'function').map((p) => p.id);
+      console.error(
+        `Error: --login needs a provider that supports login (${available.join(', ') || 'none loaded'}); got ${loginId ? `"${loginId}"` : 'nothing'}.`,
+      );
+      process.exit(1);
+    }
+    const ok = await loginProvider.login();
+    process.exit(ok ? 0 : 1);
   }
 
   // 2. Read portals.yml
@@ -5630,6 +5649,18 @@ async function main() {
     }
     for (const [status, group] of byStatus) {
       await appendToScanHistory(group, date, status);
+    }
+  }
+
+  // Fork patch (upstream dropped it): providers that hold a resource across the
+  // run (linkedin.mjs's persistent Chromium context) must release it before
+  // main() returns, or the leftover browser keeps Node's event loop alive.
+  for (const provider of providers.values()) {
+    if (typeof provider.cleanup !== 'function') continue;
+    try {
+      await provider.cleanup();
+    } catch (err) {
+      console.error(`Warning: ${provider.id ?? '(unknown provider)'} cleanup failed: ${err.message}`);
     }
   }
 

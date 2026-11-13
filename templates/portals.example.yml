@@ -2108,6 +2108,13 @@ search_queries:
 #   max_pages: 5          # optional page cap (1000 rows/request, default 5, max 50)
 #   enabled: true
 #
+# - name: Accenture US                  # accenture.com careers search API
+#   provider: accenture
+#   accenture:
+#     country: USA                        # optional (default USA)
+#     site: us-en                         # optional URL locale (default us-en)
+#   enabled: true
+#
 # - name: IBM — Germany SWE              # IBM global careers
 #   provider: ibm
 #   ibm:
