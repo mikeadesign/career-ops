@@ -570,7 +570,9 @@ function titlesOverlapAsPhrase(jd, target) {
  * "software engineer" without creating overlap.
  */
 export const GENERIC_TITLE_NOUNS = new Set(
-  [...BASELINE_TOKENS].filter((t) => !['backend', 'frontend', 'platform', 'product'].includes(t)),
+  // Fork patch: 'engineering' is in BASELINE_TOKENS only for role-matcher's
+  // dedup; for this fit gate it stays real signal, as it is upstream.
+  [...BASELINE_TOKENS].filter((t) => !['backend', 'frontend', 'platform', 'product', 'engineering'].includes(t)),
 );
 
 /**
