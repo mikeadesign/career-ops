@@ -73,7 +73,7 @@ const SELECTORS = {
   panelJdContent: '#job-details, .jobs-description__container, .jobs-box__html-content',
   panelMoreButton: '.jobs-description__footer-button button, button.jobs-description__footer-button',
 
-  loggedIn: 'a[aria-label*="My Network"]',
+  loggedIn: 'a[href*="/mynetwork"]',
   // LinkedIn's pagination footer marks the active page with the WAI-ARIA
   // spec value `aria-current="page"` (see WAI-ARIA Authoring Practices —
   // valid aria-current values include "page", "step", "location", "date",
