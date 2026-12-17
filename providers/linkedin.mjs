@@ -648,20 +648,7 @@ async function runSearch(page, entry) {
 
       // Persist JD file and return metadata pointing at it
       const jdFile = saveJd(detail);
-      accepted.push({
-        title: detail.title,
-        url: `local:${jdFile}`,
-        company: detail.company || '',
-        // Explicit sentinel, not '' — a blank location has historically been
-        // read downstream as "no location constraint" and silently treated
-        // as neutral. LinkedIn's panel markup changes periodically, so when
-        // extraction comes back empty, force evaluators to verify rather
-        // than assume remote/unconstrained.
-        location: detail.location || 'UNVERIFIED',
-        // Stash original LinkedIn URL for downstream tooling that can use it
-        _linkedin_url: detail.url,
-        _application_url: detail.applicationUrl,
-      });
+      accepted.push(toOffer(detail, jdFile));
       log(`  ✓ ${detail.title} — ${detail.company}`);
     }
 
@@ -717,6 +704,27 @@ async function login() {
 }
 
 // ── Provider exports ────────────────────────────────────────────────
+
+// The scanner's offer for a posting whose JD was saved to `jdFile`.
+//
+// `_remote_url` is required: scan.mjs refuses to record a `local:` offer that
+// does not name its posting there, so without it every LinkedIn find was
+// announced as new and then dropped from the pipeline and the scan history.
+export function toOffer(detail, jdFile) {
+  return {
+    title: detail.title,
+    url: `local:${jdFile}`,
+    company: detail.company || '',
+    // Explicit sentinel, not '' — a blank location has historically been
+    // read downstream as "no location constraint" and silently treated
+    // as neutral. LinkedIn's panel markup changes periodically, so when
+    // extraction comes back empty, force evaluators to verify rather
+    // than assume remote/unconstrained.
+    location: detail.location || 'UNVERIFIED',
+    _remote_url: detail.url,
+    _application_url: detail.applicationUrl,
+  };
+}
 
 export default {
   id: 'linkedin',
