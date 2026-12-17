@@ -55,7 +55,6 @@ modes/_profile.md
 
 # Generated
 .resolved-prompt-*
-node_modules/
 bun.lock
 # Report-number reservation sentinels (ephemeral, created by reserve-report-num.mjs)
 reports/*-RESERVED.md
@@ -453,6 +452,12 @@ config/system-overlay.txt
 !/documents/
 !documents/.gitkeep
 !documents/README.md
+# The updater appended more scaffold negations below the first copy of these rules,
+# so repeat them here: personal files under data/ must stay ignored last.
+data/jds/
+data/output/
+data/documents/
+data/interview-prep/
 # harvest-buildlist.mjs output — a generated, user-specific company list
 # (which companies YOU chose to track), and its --resume progress file.
 # Regenerate with `npm run harvest:buildlist`.
