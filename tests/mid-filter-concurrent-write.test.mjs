@@ -62,7 +62,7 @@ function run(t, { before, during = '' }) {
   const result = spawnSync(
     process.execPath,
     ['--import', pathToFileURL(preload).href, join(ROOT, 'mid-filter.mjs'), '--no-browser', '--delay-ms', '0'],
-    { cwd, encoding: 'utf8', timeout: 60_000, env: { ...process.env, CAREER_OPS_SEMANTIC_BACKEND: 'api', ANTHROPIC_API_KEY: 'stub', DURING_SCORING: during } },
+    { cwd, encoding: 'utf8', timeout: 60_000, env: { ...process.env, CAREER_OPS_PROFILE: join(cwd, 'config/profile.yml'), CAREER_OPS_SEMANTIC_BACKEND: 'api', ANTHROPIC_API_KEY: 'stub', DURING_SCORING: during } },
   );
   return {
     result,

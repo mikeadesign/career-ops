@@ -458,3 +458,6 @@ config/system-overlay.txt
 # Regenerate with `npm run harvest:buildlist`.
 buildlist-*.yml
 buildlist-*.yml.progress.json
+
+# This fork commits its list of own files (see config/local-paths.example.txt).
+!config/local-paths.txt
