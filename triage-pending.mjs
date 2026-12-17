@@ -24,7 +24,8 @@
  *   node triage-pending.mjs --tiers 3    # also include tier 3 in batch input
  */
 
-import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { renameSyncWithRetry } from './lib/rename-retry.mjs';
 
 const PIPELINE_PATH = 'data/pipeline.md';
 const BATCH_INPUT_PATH = 'batch/batch-input.tsv';
@@ -395,7 +396,7 @@ const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
 const archive = path => {
   if (existsSync(path)) {
     const dest = `${path}.${stamp}.bak`;
-    renameSync(path, dest);
+    renameSyncWithRetry(path, dest);
     console.log(`Archived ${path} → ${dest}`);
   }
 };

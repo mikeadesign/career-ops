@@ -27,7 +27,7 @@
 //   node mid-filter.mjs --min-score 3.5  # tighter threshold (default 3)
 //   node mid-filter.mjs --snippet-chars 2000  # bigger snippet (default 1500)
 
-import { readFileSync, writeFileSync, copyFileSync, unlinkSync, mkdirSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, unlinkSync, mkdirSync, existsSync } from 'fs';
 import path from 'path';
 import os from 'os';
 import { createHash } from 'crypto';
@@ -42,6 +42,8 @@ try {
 } catch {}
 
 import { hasSemanticBackend } from './scan-semantic.mjs';
+import { withPipelineLock } from './pipeline-lock.mjs';
+import { writeFileAtomic } from './tracker-utils.mjs';
 import { fetchText } from './providers/_http.mjs';
 import { fetchText as browserFetchText, closeBrowser } from './providers/_browser.mjs';
 
@@ -212,18 +214,22 @@ try {
   console.error(`Pipeline file is created by scan.mjs — run a scan first or paste URLs manually.`);
   process.exit(1);
 }
-const lines = text.split(/\r?\n/);
-let pStart = -1;
-let pEnd = lines.length;
 const PENDING_HEADER_RE = /^##\s+(Pending|Pendientes)\s*$/;
-for (let i = 0; i < lines.length; i++) {
-  if (PENDING_HEADER_RE.test(lines[i].trim())) {
-    pStart = i;
-  } else if (pStart >= 0 && lines[i].startsWith('## ')) {
-    pEnd = i;
-    break;
+function findPending(lines) {
+  let pStart = -1;
+  let pEnd = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    if (PENDING_HEADER_RE.test(lines[i].trim())) {
+      pStart = i;
+    } else if (pStart >= 0 && lines[i].startsWith('## ')) {
+      pEnd = i;
+      break;
+    }
   }
+  return { pStart, pEnd };
 }
+const lines = text.split(/\r?\n/);
+const { pStart, pEnd } = findPending(lines);
 if (pStart < 0) {
   console.error('No `## Pending` section in pipeline.md');
   process.exit(1);
@@ -726,88 +732,130 @@ if (DRY_RUN) {
 }
 
 // ── Apply changes ───────────────────────────────────────────────────
-copyFileSync(PIPELINE, PIPELINE + '.bak');
-console.log(`\n📦 backup → ${PIPELINE}.bak`);
-
+// Fetching and scoring take minutes, and a scan or another session can change
+// pipeline.md meanwhile. Re-read it under the pipeline lock and apply each
+// verdict to its own line, so every line this run did not score is kept.
 const today = new Date().toISOString().slice(0, 10);
-const newPendientes = ['## Pending', ''];
-const rewritten = accepts.filter(a => a.cachedUrl && !a.url.startsWith('local:')).length;
-for (const a of accepts) newPendientes.push(rebuildEntryLine(a));
-newPendientes.push('');
+const acceptedByRaw = new Map(accepts.map(a => [a.raw, a]));
+const rejectedByRaw = new Map(rejects.map(r => [r.raw, r]));
 
-const newRejectLines = rejects.map(r =>
-  `- [~] ${r.url} | ${r.company} | ${r.title} | mid:${r.score}/${r.archetype || '?'}: ${r.reason}`,
-);
+function applyVerdicts(current) {
+  const eol = current.includes('\r\n') ? '\r\n' : '\n';
+  const lines = current.split(/\r?\n/);
+  const { pStart, pEnd } = findPending(lines);
+  if (pStart < 0) {
+    throw new Error(`No \`## Pending\` section left in ${PIPELINE}; nothing was written`);
+  }
 
-const head = lines.slice(0, pStart);
-let tail = lines.slice(pEnd);
-
-// Idempotent Filtered handling: if today's `## Filtered (mid-{today})`
-// section already exists in tail, MERGE the new rejects into it (dedup by
-// URL) instead of prepending a duplicate header. URL-keyed dedup means a
-// rerun on the same day is a no-op when no new rejects appeared, and adds
-// only genuinely new lines otherwise.
-const todayHeader = `## Filtered (mid-${today})`;
-let mergedTail;
-let existingIdx = -1;
-for (let i = 0; i < tail.length; i++) {
-  if (tail[i].trim() === todayHeader) { existingIdx = i; break; }
+  const pending = [];
+  const removed = new Map();
+  let rewritten = 0;
+  for (const line of lines.slice(pStart, pEnd)) {
+    if (rejectedByRaw.has(line)) {
+      removed.set(line, rejectedByRaw.get(line));
+      continue;
+    }
+    const accepted = acceptedByRaw.get(line);
+    const next = accepted ? rebuildEntryLine(accepted) : line;
+    if (next !== line) rewritten++;
+    pending.push(next);
+  }
+  const counts = {
+    pending: pending.filter(l => PEND_RE.test(l)).length,
+    rewritten,
+    filtered: removed.size,
+  };
+  const head = lines.slice(0, pStart);
+  const tail = lines.slice(pEnd);
+  if (removed.size === 0) {
+    return { content: [...head, ...pending, ...tail].join(eol), ...counts };
+  }
+  if (pending[pending.length - 1] !== '') pending.push('');
+  const mergedTail = fileRejects(tail, [...removed.values()]);
+  return { content: [...head, ...pending, ...mergedTail].join(eol), ...counts };
 }
 
-if (existingIdx >= 0) {
-  // Find end of existing block (next `## ` header or end of tail).
-  let endIdx = tail.length;
-  for (let i = existingIdx + 1; i < tail.length; i++) {
-    if (tail[i].startsWith('## ')) { endIdx = i; break; }
+function fileRejects(tail, removed) {
+  const newRejectLines = removed.map(r =>
+    `- [~] ${r.url} | ${r.company} | ${r.title} | mid:${r.score}/${r.archetype || '?'}: ${r.reason}`,
+  );
+
+  // Idempotent Filtered handling: if today's `## Filtered (mid-{today})`
+  // section already exists in tail, MERGE the new rejects into it (dedup by
+  // URL) instead of prepending a duplicate header. URL-keyed dedup means a
+  // rerun on the same day is a no-op when no new rejects appeared, and adds
+  // only genuinely new lines otherwise.
+  const todayHeader = `## Filtered (mid-${today})`;
+  let mergedTail;
+  let existingIdx = -1;
+  for (let i = 0; i < tail.length; i++) {
+    if (tail[i].trim() === todayHeader) { existingIdx = i; break; }
   }
-  // Extract existing reject lines so we can dedup against the new ones.
-  const existingRejects = [];
-  const seenUrls = new Set();
-  const URL_RE = /^- \[~\] (\S+)/;
-  for (let i = existingIdx + 1; i < endIdx; i++) {
-    const line = tail[i];
-    const m = line.match(URL_RE);
-    if (m) {
-      if (seenUrls.has(m[1])) continue;
-      seenUrls.add(m[1]);
-      existingRejects.push(line);
+
+  if (existingIdx >= 0) {
+    // Find end of existing block (next `## ` header or end of tail).
+    let endIdx = tail.length;
+    for (let i = existingIdx + 1; i < tail.length; i++) {
+      if (tail[i].startsWith('## ')) { endIdx = i; break; }
     }
-  }
-  // Append new lines that aren't already present by URL.
-  for (const line of newRejectLines) {
-    const m = line.match(URL_RE);
-    if (m && !seenUrls.has(m[1])) {
-      seenUrls.add(m[1]);
-      existingRejects.push(line);
+    // Extract existing reject lines so we can dedup against the new ones.
+    const existingRejects = [];
+    const seenUrls = new Set();
+    const URL_RE = /^- \[~\] (\S+)/;
+    for (let i = existingIdx + 1; i < endIdx; i++) {
+      const line = tail[i];
+      const m = line.match(URL_RE);
+      if (m) {
+        if (seenUrls.has(m[1])) continue;
+        seenUrls.add(m[1]);
+        existingRejects.push(line);
+      }
     }
+    // Append new lines that aren't already present by URL.
+    for (const line of newRejectLines) {
+      const m = line.match(URL_RE);
+      if (m && !seenUrls.has(m[1])) {
+        seenUrls.add(m[1]);
+        existingRejects.push(line);
+      }
+    }
+    const totalCount = existingRejects.length;
+    const mergedSection = [
+      todayHeader,
+      '',
+      `<!-- ${totalCount} entries removed by mid-filter.mjs on ${today} (merged across runs). Threshold: score < ${MIN_SCORE}. To restore, move lines back to ## Pending. -->`,
+      '',
+      ...existingRejects,
+      '',
+    ];
+    mergedTail = [...tail.slice(0, existingIdx), ...mergedSection, ...tail.slice(endIdx)];
+  } else {
+    // No existing same-day section — prepend a fresh one before tail.
+    const freshSection = [
+      todayHeader,
+      '',
+      `<!-- ${removed.length} entries removed by mid-filter.mjs on ${today}. Threshold: score < ${MIN_SCORE}. To restore, move lines back to ## Pending. -->`,
+      '',
+      ...newRejectLines,
+      '',
+    ];
+    mergedTail = [...freshSection, ...tail];
   }
-  const totalCount = existingRejects.length;
-  const mergedSection = [
-    todayHeader,
-    '',
-    `<!-- ${totalCount} entries removed by mid-filter.mjs on ${today} (merged across runs). Threshold: score < ${MIN_SCORE}. To restore, move lines back to ## Pending. -->`,
-    '',
-    ...existingRejects,
-    '',
-  ];
-  mergedTail = [...tail.slice(0, existingIdx), ...mergedSection, ...tail.slice(endIdx)];
-} else {
-  // No existing same-day section — prepend a fresh one before tail.
-  const freshSection = [
-    todayHeader,
-    '',
-    `<!-- ${rejects.length} entries removed by mid-filter.mjs on ${today}. Threshold: score < ${MIN_SCORE}. To restore, move lines back to ## Pending. -->`,
-    '',
-    ...newRejectLines,
-    '',
-  ];
-  mergedTail = [...freshSection, ...tail];
+  return mergedTail;
 }
 
-writeFileSync(PIPELINE, [...head, ...newPendientes, ...mergedTail].join('\n'));
-
-console.log(`✅ wrote ${PIPELINE}`);
-console.log(`   Pending: ${accepts.length} (${rewritten} URLs rewritten to local:jds/)`);
-console.log(`   Filtered:   ${rejects.length}`);
-
-await closeBrowser();
+try {
+  const result = await withPipelineLock(PIPELINE, () => {
+    const current = readFileSync(PIPELINE, 'utf8');
+    const applied = applyVerdicts(current);
+    writeFileAtomic(`${PIPELINE}.bak`, current);
+    writeFileAtomic(PIPELINE, applied.content);
+    return applied;
+  });
+  console.log(`\n📦 backup → ${PIPELINE}.bak`);
+  console.log(`✅ wrote ${PIPELINE}`);
+  console.log(`   Pending: ${result.pending} (${result.rewritten} URLs rewritten to local:jds/)`);
+  console.log(`   Filtered:   ${result.filtered}`);
+} finally {
+  await closeBrowser();
+}
