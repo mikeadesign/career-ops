@@ -51,7 +51,7 @@ const STOPWORDS = new Set([
 function tokenize(title) {
   return String(title)
     .toLowerCase()
-    .replace(/[\(\)\[\]\{\},\.;:!?'"&|/\\@#$%^*+=<>~`]/g, ' ')
+    .replace(/[\(\)\[\]\{\},\.;:!?'"&|/\\@#$%^*+=<>~\x60]/g, ' ')
     .replace(/\s+-\s+|—|–/g, ' ')
     .split(/\s+/)
     .filter(t => t && !STOPWORDS.has(t) && t.length >= 2);
@@ -263,8 +263,20 @@ function printTable(label, suggestions, direction) {
   console.log('');
 }
 
+const USAGE = `Usage: node analyze-filter-patterns.mjs [options]
+
+  --since <days>     only decisions from the last <days> days (default 30)
+  --min-freq <n>     require at least <n> occurrences (default 5)
+  --top <n>          show the top <n> in each direction (default 20)
+  --no-bigrams       single words only
+  --help, -h         show this message`;
+
 function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(USAGE);
+    return;
+  }
   const sinceDays = parsePositiveIntFlag(args, '--since', 30);
   const minFreq = parsePositiveIntFlag(args, '--min-freq', 5);
   const topN = parsePositiveIntFlag(args, '--top', 20);

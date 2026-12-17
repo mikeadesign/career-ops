@@ -1,0 +1,16 @@
+# Files this fork keeps that upstream does not ship.
+# The updater never writes to them. See config/local-paths.example.txt.
+add-task.mjs
+analyze-filter-patterns.mjs
+dedup-utils.mjs
+lib/gemini-node-floor.mjs
+mid-filter.mjs
+nightly-careerops.sh
+renovate.json
+scan-semantic.mjs
+sync-tasks.mjs
+test-linkedin-config.mjs
+test-salary-filter.mjs
+test-trust-validator.mjs
+triage-pending.mjs
+update-pipeline-scores.mjs

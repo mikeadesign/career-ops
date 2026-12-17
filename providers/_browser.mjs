@@ -8,6 +8,7 @@
 //
 // The browser is launched on first fetch and closed at process exit.
 
+import { DEFAULT_USER_AGENT } from '../user-agent.mjs';
 import { fetchJson as httpFetchJson } from './_http.mjs';
 import { isBlockedAddress } from './_ip-guard.mjs';
 
@@ -62,7 +63,7 @@ export async function closeBrowser() {
 async function withPage(fn) {
   const browser = await getBrowser();
   const context = await browser.newContext({
-    userAgent: 'Mozilla/5.0 (compatible; career-ops/1.3)',
+    userAgent: DEFAULT_USER_AGENT,
   });
   const page = await context.newPage();
   try {
